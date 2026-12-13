@@ -5,6 +5,7 @@
 // changed between frames - checked frame by frame to look exactly the same.
 // And a big picture sent in a message goes up as a small .webp.
 const { chromium } = require('playwright-core');
+const fs = require('fs'), path = require('path');
 const { BASE, CHROME, SHOTS, check, sleep, get, post, reg, done, uid } = require('./lib');
 
 (async () => {
@@ -118,6 +119,29 @@ const { BASE, CHROME, SHOTS, check, sleep, get, post, reg, done, uid } = require
   check('…uploads as a banner picture and is served as image/avif', served && served.ok && /image\/avif/.test(served.headers.get('content-type') || ''), { url: bn.url, type: served && served.headers.get('content-type') });
   const prof = bn.url ? await post('/profile', T, { bannerUrl: bn.url }) : null;
   check('…and can be saved as a profile banner', prof && prof.status === 200 && (prof.data.bannerUrl || '') === bn.url, prof && { status: prof.status, banner: prof.data && prof.data.bannerUrl, err: prof.data && prof.data.error });
+  // stickers and emoji: AVIF for photo-like pictures (whichever is smaller wins), see-through kept
+  const photo = Array.from(fs.readFileSync(path.join(__dirname, 'fixtures', 'photo.jpg')));
+  const se = await page.evaluate(async photo => {
+    const src = await createImageBitmap(new Blob([new Uint8Array(photo)], { type: 'image/jpeg' }));
+    const pic = async (w, name, flat) => {
+      const c = document.createElement('canvas'); c.width = c.height = w; const g = c.getContext('2d');
+      if(flat){ for(let i = 0; i < 40; i++){ g.fillStyle = `hsl(${i * 47 % 360},75%,55%)`; g.beginPath(); g.arc(w / 2 + Math.cos(i) * w / 4, w / 2 + Math.sin(i * 1.3) * w / 4, w / 10 + i % 7, 0, 7); g.fill(); } }
+      else g.drawImage(src, 0, 0, w, w);
+      g.clearRect(0, 0, w / 8, w / 8); // see-through corner
+      return new Promise(ok => c.toBlob(b => ok(new File([b], name, { type: 'image/png' })), 'image/png'));
+    };
+    const look = async f => { if(!f) return null; const b = await createImageBitmap(f); const c = document.createElement('canvas'); c.width = b.width; c.height = b.height; const g = c.getContext('2d'); g.drawImage(b, 0, 0);
+      return { type: f.type, size: f.size, w: b.width, clear: g.getImageData(2, 2, 1, 1).data[3] < 20 }; };
+    const st = await pic(900, 'st.png'), em = await pic(600, 'em.png'), flat = await pic(900, 'flat.png', true);
+    const flatOut = await prepareStickerFile(flat);
+    avifBroken = true; const flatWebp = await prepareStickerFile(flat); avifBroken = false;
+    return { sticker: await look(await prepareStickerFile(st)), stickerBefore: st.size, emoji: await look(await compressPicture(em, 'emoji')), emojiBefore: em.size,
+      flat: await look(flatOut), flatWebp: flatWebp && flatWebp.size };
+  }, photo);
+  check('photo stickers become AVIF (320px, see-through kept)', se.sticker && se.sticker.type === 'image/avif' && se.sticker.w === 320 && se.sticker.clear && se.sticker.size < se.stickerBefore, se);
+  check('photo emoji become AVIF (256px, see-through kept)', se.emoji && se.emoji.type === 'image/avif' && se.emoji.w === 256 && se.emoji.clear && se.emoji.size < se.emojiBefore, se);
+  check('flat cartoon stickers keep whichever is smaller', se.flat && se.flat.clear && se.flat.size <= se.flatWebp, se);
+
   // a broken encoder falls back to the WebP
   const fb = await page.evaluate(async () => {
     avifBroken = true;

@@ -92,6 +92,44 @@ const { BASE, CHROME, SHOTS, check, sleep, get, post, reg, done, uid } = require
   check('GIF stickers store only what changed (smaller)', g.delta < g.whole * 0.6, g);
   check('…and every frame looks exactly the same (lossless)', g.mismatched === 0 && g.count === 29, g);
 
+  // ---- banners: AVIF from the WebAssembly encoder (smaller than the WebP)
+  const bn = await page.evaluate(async () => {
+    const c = document.createElement('canvas'); c.width = 3000; c.height = 1200;
+    const g = c.getContext('2d');
+    const grad = g.createLinearGradient(0, 0, 3000, 1200); grad.addColorStop(0, '#2b5876'); grad.addColorStop(1, '#4e4376');
+    g.fillStyle = grad; g.fillRect(0, 0, 3000, 1200);
+    for(let i = 0; i < 300; i++){ g.fillStyle = `hsla(${i * 23 % 360},70%,60%,.5)`; g.beginPath(); g.arc((i * 211) % 3000, (i * 97) % 1200, 20 + i % 90, 0, 7); g.fill(); }
+    const png = await new Promise(ok => c.toBlob(b => ok(new File([b], 'banner.png', { type: 'image/png' })), 'image/png'));
+    const webp = await compressPicture(png, 'attachment');
+    const t = performance.now();
+    const banner = await compressPicture(png, 'banner');
+    const ms = Math.round(performance.now() - t);
+    let dims = null; try{ const b = await createImageBitmap(banner); dims = { w: b.width, h: b.height }; }catch(e){}
+    let url = null;
+    if(banner && banner.type === 'image/avif'){
+      try{ url = await uploadAsset(banner); }catch(e){ url = 'error: ' + e.message; }
+    }
+    return { type: banner && banner.type, name: banner && banner.name, size: banner && banner.size, webpSize: webp && webp.size, dims, ms, url };
+  });
+  check('banners become AVIF', bn.type === 'image/avif' && /\.avif$/.test(bn.name || ''), bn);
+  check('…smaller than the WebP would be', bn.size && bn.webpSize && bn.size < bn.webpSize * 0.9, bn);
+  check('…sized for banners (2400px) and the browser shows it', bn.dims && bn.dims.w === 2400 && bn.dims.h === 960, bn.dims);
+  const served = bn.url && /^\/assets\//.test(bn.url) ? await fetch(BASE + bn.url) : null;
+  check('…uploads as a banner picture and is served as image/avif', served && served.ok && /image\/avif/.test(served.headers.get('content-type') || ''), { url: bn.url, type: served && served.headers.get('content-type') });
+  const prof = bn.url ? await post('/profile', T, { bannerUrl: bn.url }) : null;
+  check('…and can be saved as a profile banner', prof && prof.status === 200 && (prof.data.bannerUrl || '') === bn.url, prof && { status: prof.status, banner: prof.data && prof.data.bannerUrl, err: prof.data && prof.data.error });
+  // a broken encoder falls back to the WebP
+  const fb = await page.evaluate(async () => {
+    avifBroken = true;
+    const c = document.createElement('canvas'); c.width = 2600; c.height = 1000; const g = c.getContext('2d');
+    for(let i = 0; i < 200; i++){ g.fillStyle = `hsl(${i * 31 % 360},60%,50%)`; g.fillRect((i * 131) % 2600, (i * 61) % 1000, 120, 80); }
+    const png = await new Promise(ok => c.toBlob(b => ok(new File([b], 'b.png', { type: 'image/png' })), 'image/png'));
+    const out = await compressPicture(png, 'banner');
+    avifBroken = false;
+    return out && out.type;
+  });
+  check('…and falls back to WebP if the encoder can\'t run', fb === 'image/webp', fb);
+
   // ---- end to end: a big picture sent in a message goes up as .webp
   const general = (await get('/servers', T)).data.find(s => s.isDefault);
   const room = general.channels.find(c => c.name === 'general').room;

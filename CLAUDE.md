@@ -273,7 +273,10 @@ a few bullets at most, no long tables or walls of text. Details only if he asks.
 - Pictures are made smaller in the browser before upload (`compressPicture(file, purpose)`,
   sizes in `PICTURE_MAX_SIDE`): WebP at `PICTURE_QUALITY` (lossy), kept only when smaller;
   GIFs, SVGs and animated PNG/WebP are never re-encoded. `encodeGif()` stores frames after
-  the first as changed rectangles only (lossless). Backups are already gzipped ndjson.
+  the first as changed rectangles only (lossless). Banners (`AVIF_PURPOSES`) are AVIF instead,
+  made by a WebAssembly encoder in a worker (`public/vendor/avif`, jSquash/libavif, Apache-2.0),
+  falling back to the WebP on any failure; attachments stay WebP (downloads must open anywhere).
+  Backups are already gzipped ndjson.
   `regression/compression.test.js`.
 - Voice messages are attachments: `/upload` with `X-Attach: 1` plus
   `X-Voice-Seconds` / `X-Voice-Waveform` (hex, 1 byte per bar) fills

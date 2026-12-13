@@ -266,6 +266,11 @@ to do next) - read it before a big upgrade and add an entry after one.
   emoji picker directly. The sticker button is always shown
   (an empty picker offers "Add stickers" to managers); in the open general
   server only site admins can add them.
+- Pictures are made smaller in the browser before upload (`compressPicture(file, purpose)`,
+  sizes in `PICTURE_MAX_SIDE`): WebP at `PICTURE_QUALITY` (lossy), kept only when smaller;
+  GIFs, SVGs and animated PNG/WebP are never re-encoded. `encodeGif()` stores frames after
+  the first as changed rectangles only (lossless). Backups are already gzipped ndjson.
+  `regression/compression.test.js`.
 - Voice messages are attachments: `/upload` with `X-Attach: 1` plus
   `X-Voice-Seconds` / `X-Voice-Waveform` (hex, 1 byte per bar) fills
   `files.voice_seconds` / `waveform` (in `FILE_COLUMNS`); files then carry

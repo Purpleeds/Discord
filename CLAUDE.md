@@ -10,6 +10,10 @@ off there (with anything learned) when they ship.
 **UPGRADES.md** logs each major version (what changed, what to check, what
 to do next) - read it before a big upgrade and add an entry after one.
 
+## Talking to William
+He doesn't like reading much: keep replies short and plain - the answer first,
+a few bullets at most, no long tables or walls of text. Details only if he asks.
+
 ## Layout
 - `server.js`: the whole backend (Express routes, Socket.IO handlers, schema).
 - `public/index.html`: the whole frontend (CSS, markup and JS in one file).

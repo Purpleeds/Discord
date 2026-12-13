@@ -117,7 +117,7 @@ function startServer() {
     return out;
   });
   check('a file over the keep limit is marked temporary before sending', tray.temp);
-  check('a large photo is resized before upload', tray.shrunk === tray.before && tray.after < tray.before * 0.9 && tray.w === 2560 && tray.h === 1920 && tray.name === 'photo.jpg', tray);
+  check('a large photo is resized before upload', tray.shrunk === tray.before && tray.after < tray.before * 0.9 && tray.w === 2560 && tray.h === 1920 && tray.name === 'photo.webp', tray); // WebP since the compression update
   // delete
   // files belong to their message: deleting the message removes them for good
   const withFile = '#messagesInner .message:has(.msgAttachments img)';

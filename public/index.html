@@ -5964,13 +5964,42 @@ async function canWriteWebp(){
   const blob = await new Promise(ok => c.toBlob(ok, 'image/webp', 0.8));
   return (webpWritable = !!blob && blob.type === 'image/webp'); // Safari used to hand back a PNG
 }
+// AVIF is ~40% smaller than WebP at the same look, but browsers can't write it, so
+// these purposes go through a WebAssembly encoder in a worker (public/vendor/avif,
+// ~1 MB download the first time). Only display-only pictures: attachments stay WebP
+// because people download them and not every PC opens .avif. Anything failing or
+// slower than AVIF_TIMEOUT_MS quietly falls back to the WebP.
+const AVIF_PURPOSES = new Set(['banner']);
+const AVIF_QUALITY = 64;
+const AVIF_TIMEOUT_MS = 30000;
+let avifWorker = null, avifBroken = false, avifQueue = Promise.resolve();
+function encodeAvif(imageData){
+  const run = () => new Promise(resolve => {
+    if(avifBroken || typeof Worker === 'undefined' || typeof WebAssembly === 'undefined') return resolve(null);
+    try{ avifWorker = avifWorker || new Worker('/vendor/avif/worker.js', { type:'module' }); }
+    catch(e){ avifBroken = true; return resolve(null); }
+    const w = avifWorker;
+    const finish = blob => { clearTimeout(timer); w.onmessage = w.onerror = null; resolve(blob); };
+    const drop = () => { try{ w.terminate(); }catch(e){} if(avifWorker === w) avifWorker = null; };
+    const timer = setTimeout(() => { drop(); finish(null); }, AVIF_TIMEOUT_MS);
+    w.onmessage = e => finish(e.data && e.data.avif ? new Blob([e.data.avif], { type:'image/avif' }) : null);
+    w.onerror = () => { avifBroken = true; drop(); finish(null); };
+    w.postMessage({ data:imageData.data, width:imageData.width, height:imageData.height, options:{ quality:AVIF_QUALITY } }, [imageData.data.buffer]);
+  });
+  const p = avifQueue.then(run, run); // one at a time
+  avifQueue = p.catch(() => {});
+  return p.catch(() => null);
+}
+async function browserShows(blob){
+  try{ const b = await createImageBitmap(blob); if(b.close) b.close(); return true; }catch(e){ return false; }
+}
 // GIFs, SVGs, and PNG/WebP files with more than one frame are kept as they are
 async function isAnimatedOrVector(file){
   if(/svg|gif/i.test(file.type)) return true;
-  if(!/^image\/(png|apng|webp)$/i.test(file.type)) return false;
+  if(!/^image\/(png|apng|webp|avif)$/i.test(file.type)) return false;
   const head = new Uint8Array(await file.slice(0, 256 * 1024).arrayBuffer());
   const has = tag => { outer: for(let i = 0; i + 4 <= head.length; i++){ for(let j = 0; j < 4; j++) if(head[i + j] !== tag.charCodeAt(j)) continue outer; return true; } return false; };
-  return /webp/i.test(file.type) ? has('ANIM') : has('acTL');
+  return /webp/i.test(file.type) ? has('ANIM') : /avif/i.test(file.type) ? has('avis') : has('acTL');
 }
 async function decodePicture(file){
   let source = null;
@@ -6010,11 +6039,16 @@ async function compressPicture(file, purpose){
         type = 'image/png';
       }else type = 'image/jpeg';
     }
-    const blob = await new Promise(resolve => canvas.toBlob(resolve, type, PICTURE_QUALITY));
-    if(!blob || blob.type !== type) return null;
+    let blob = await new Promise(resolve => canvas.toBlob(resolve, type, PICTURE_QUALITY));
+    if(!blob || blob.type !== type) blob = null;
+    if(AVIF_PURPOSES.has(purpose)){
+      const avif = await encodeAvif(ctx.getImageData(0, 0, canvas.width, canvas.height));
+      if(avif && (!blob || avif.size < blob.size) && await browserShows(avif)){ blob = avif; type = 'image/avif'; }
+    }
+    if(!blob) return null;
     // only worth it when clearly smaller (or when it had to shrink to fit)
     if(blob.size >= file.size * (scale < 1 ? 1 : 0.9)) return null;
-    const ext = { 'image/webp':'.webp', 'image/jpeg':'.jpg', 'image/png':'.png' }[type];
+    const ext = { 'image/avif':'.avif', 'image/webp':'.webp', 'image/jpeg':'.jpg', 'image/png':'.png' }[type];
     const small = new File([blob], (file.name || 'picture').replace(/\.[^.]+$/, '') + ext, { type, lastModified: file.lastModified || Date.now() });
     small.shrunkFrom = file.size;
     return small;

@@ -5683,7 +5683,7 @@ async function videoToGif(file, onProgress){
 async function prepareStickerFile(file, onProgress){
   if(file.type.startsWith('video/')) return videoToGif(file, onProgress);
   if(file.type === 'image/gif') return file;
-  return compressedOr(file, 'sticker'); // 320px WebP (animated pictures are kept as they are)
+  return compressedOr(file, 'sticker'); // 320px AVIF/WebP (animated pictures are kept as they are)
 }
 
 // Old messages posted as a persona (a feature since removed) keep their own
@@ -5969,8 +5969,10 @@ async function canWriteWebp(){
 // ~1 MB download the first time). Only display-only pictures: attachments stay WebP
 // because people download them and not every PC opens .avif. Anything failing or
 // slower than AVIF_TIMEOUT_MS quietly falls back to the WebP.
-const AVIF_PURPOSES = new Set(['banner']);
-const AVIF_QUALITY = 64;
+// whichever of AVIF/WebP is smaller wins: AVIF for photo-like pictures, often WebP for
+// flat cartoon art at sticker/emoji size. See-through edges get extra quality (alpha 90).
+const AVIF_PURPOSES = new Set(['banner', 'sticker', 'emoji']);
+const AVIF_OPTIONS = { quality: 64, qualityAlpha: 90 };
 const AVIF_TIMEOUT_MS = 30000;
 let avifWorker = null, avifBroken = false, avifQueue = Promise.resolve();
 function encodeAvif(imageData){
@@ -5984,7 +5986,7 @@ function encodeAvif(imageData){
     const timer = setTimeout(() => { drop(); finish(null); }, AVIF_TIMEOUT_MS);
     w.onmessage = e => finish(e.data && e.data.avif ? new Blob([e.data.avif], { type:'image/avif' }) : null);
     w.onerror = () => { avifBroken = true; drop(); finish(null); };
-    w.postMessage({ data:imageData.data, width:imageData.width, height:imageData.height, options:{ quality:AVIF_QUALITY } }, [imageData.data.buffer]);
+    w.postMessage({ data:imageData.data, width:imageData.width, height:imageData.height, options:AVIF_OPTIONS }, [imageData.data.buffer]);
   });
   const p = avifQueue.then(run, run); // one at a time
   avifQueue = p.catch(() => {});
